@@ -208,10 +208,9 @@ st.divider()
 
 tabs = st.tabs([
     "① 착한 적자 진단",
-    "② 손익·수익구조",
-    "③ 재무건전성",
-    "④ 복지성과",
-    "⑤ 특수사업 손익분해",
+    "② 재무건전성",
+    "③ 복지성과",
+    "④ 특수사업 손익분해",
 ])
 
 # -----------------------------
@@ -224,7 +223,7 @@ with tabs[0]:
         "이 도구는 '착한 적자'를 확정하는 것이 아니라, 공공가치 확대가 동반되었는지 검토할 수 있도록 신호를 제공합니다."
     )
 
-    year = st.selectbox("분석 연도", [2024, 2023, 2025], index=0)
+    year = st.selectbox("분석 연도", [2025, 2024, 2023], index=0)
     row = financial[financial["연도"] == year].iloc[0]
     label, explanation = deficit_diagnosis(year)
 
@@ -238,6 +237,22 @@ with tabs[0]:
         b.metric("자체수입률", "자료 미공개")
         c.metric("일반관리비 충당률", "자료 미공개")
 
+    h1, h2, h3 = st.columns(3)
+    with h2:
+        with st.popover("ℹ️ 자체수입률 도움말", use_container_width=True):
+            st.write(
+                "자체수입률은 기관이 전체 수입 가운데 자체적으로 확보한 수입의 수준을 확인하기 위한 "
+                "재무건전성 지표입니다. 이 프로그램은 경기복지재단 기관장 성과계약서에 공시된 지표값의 "
+                "연도별 흐름을 확인합니다."
+            )
+    with h3:
+        with st.popover("ℹ️ 일반관리비 충당률 도움말", use_container_width=True):
+            st.write(
+                "일반관리비 충당률은 자체적으로 확보한 수입 등을 통해 기관 운영에 필요한 일반관리비를 "
+                "어느 정도 충당할 수 있는지를 확인하는 지표입니다. 수치 자체보다 연도별 개선·악화 흐름을 "
+                "재무건전성 판단의 참고정보로 봅니다."
+            )
+
     box_class = "good-box" if "공공가치" in label else "warn-box"
     st.markdown(
         f'<div class="{box_class}"><b>자동 진단: {label}</b><br><br>{explanation}</div>',
@@ -245,8 +260,32 @@ with tabs[0]:
     )
 
     if year in [2023, 2024]:
-        improved, comparable = service_improvement_count(year)
+        details = []
+        cur = ceo_metrics[ceo_metrics["연도"] == year].iloc[0]
+        prev_y = ceo_metrics[ceo_metrics["연도"] == year - 1].iloc[0]
+        comparison_cols = [
+            ("사회복지종사자전문성지원", "사회복지종사자 전문성 지원 성과"),
+            ("불법사금융피해지원예방률", "불법사금융 피해지원 예방률"),
+            ("경기복지거버넌스정책반영", "경기복지거버넌스 정책반영 성과"),
+            ("핵심공약연구정책화기여도", "핵심·공약 관련 연구 정책화 기여도"),
+            ("도정실현정책화소통확산", "도정 실현 정책화·소통 확산"),
+        ]
+        for key, label_name in comparison_cols:
+            if pd.notna(cur[key]) and pd.notna(prev_y[key]):
+                status = "개선" if cur[key] > prev_y[key] else "동일" if cur[key] == prev_y[key] else "하락"
+                details.append((label_name, float(prev_y[key]), float(cur[key]), status))
+
+        improved = sum(1 for _, _, _, s in details if s == "개선")
+        comparable = len(details)
         st.write(f"**공공서비스 성과 비교:** 비교 가능한 {comparable}개 지표 중 {improved}개 개선")
+
+        with st.expander("어떤 성과지표가 변했는지 자세히 보기", expanded=True):
+            for label_name, prev_v, cur_v, status in details:
+                icon = "✓" if status == "개선" else "－" if status == "동일" else "▼"
+                st.markdown(
+                    f"{icon} **{label_name}**: {prev_v:,.2f} → {cur_v:,.2f} (**{status}**)"
+                )
+
         if year == 2024:
             st.info(
                 "2024년 통합 손실 약 2.8억 원은 일반사업 전체가 적자였다는 뜻은 아닙니다. "
@@ -254,59 +293,15 @@ with tabs[0]:
                 "통합 손익이 적자로 나타났습니다."
             )
     else:
-        st.info("2025년 실제 사업성과 실적은 현재 입력 데이터에 포함하지 않았으므로 재무성과 중심으로 해석합니다.")
+        st.info(
+            "2025년 실제 사업성과 실적은 현재 입력 데이터에 포함하지 않았으므로 "
+            "공공서비스 성과 개선 여부를 판정하지 않고 재무성과 중심으로 해석합니다."
+        )
 
 # -----------------------------
-# 탭 2: 손익·수익구조
+# 탭 2: 재무건전성
 # -----------------------------
 with tabs[1]:
-    st.subheader("손익 및 수익구조 분석")
-
-    profit_fig = go.Figure()
-    profit_fig.add_trace(go.Bar(
-        x=financial["연도"],
-        y=financial["사업수익"],
-        name="사업수익"
-    ))
-    profit_fig.add_trace(go.Bar(
-        x=financial["연도"],
-        y=financial["사업비용"],
-        name="사업비용"
-    ))
-    profit_fig.add_trace(go.Scatter(
-        x=financial["연도"],
-        y=financial["당기운영손익"],
-        mode="lines+markers",
-        name="당기운영손익",
-        yaxis="y2"
-    ))
-    profit_fig.update_layout(
-        barmode="group",
-        yaxis_title="수익·비용 (백만원)",
-        yaxis2=dict(title="당기운영손익 (백만원)", overlaying="y", side="right"),
-        legend=dict(orientation="h")
-    )
-    st.plotly_chart(profit_fig, use_container_width=True)
-
-    rev = financial[["연도", "출연금수익", "수탁사업수익"]].melt(
-        id_vars="연도", var_name="구분", value_name="금액"
-    )
-    fig = px.bar(rev, x="연도", y="금액", color="구분", barmode="group",
-                 labels={"금액": "백만원"})
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown(
-        '<div class="analysis-box"><b>자동 해석</b><br>'
-        '2025년 사업수익은 2024년보다 감소했지만 출연금수익은 증가했습니다. '
-        '반면 2024년에는 청년통장 특별회계수익이 사업수익에 큰 비중을 차지했습니다. '
-        '따라서 총사업수익 증감만으로 자체적인 수익창출 능력을 판단하지 않고 수익원 구성 변화를 함께 확인해야 합니다.'
-        '</div>', unsafe_allow_html=True
-    )
-
-# -----------------------------
-# 탭 3: 재무건전성
-# -----------------------------
-with tabs[2]:
     st.subheader("재무건전성 핵심지표")
     col1, col2 = st.columns(2)
 
@@ -329,67 +324,166 @@ with tabs[2]:
         "이는 기관장 성과계약서에서 관리하는 재무건전성 지표의 개선 흐름을 보여줍니다."
     )
 
-    st.subheader("현금성자산·대출사업 관련 자산")
-    asset_df = financial[[
-        "연도", "현금및현금성자산", "극저신용대출금", "대손충당금"
-    ]].melt(id_vars="연도", var_name="항목", value_name="금액")
-    fig = px.line(asset_df, x="연도", y="금액", color="항목", markers=True,
-                  labels={"금액": "백만원"})
-    st.plotly_chart(fig, use_container_width=True)
+    st.divider()
+    st.subheader("① 현금성자산 추이")
+
+    cash_df = financial[["연도", "현금및현금성자산"]].copy()
+    fig_cash = px.line(
+        cash_df,
+        x="연도",
+        y="현금및현금성자산",
+        markers=True,
+        text="현금및현금성자산",
+        title="현금및현금성자산 연도별 추이",
+        labels={"현금및현금성자산": "백만원"}
+    )
+    fig_cash.update_traces(texttemplate="%{text:,.1f}", textposition="top center")
+    fig_cash.update_xaxes(dtick=1)
+    st.plotly_chart(fig_cash, use_container_width=True)
+
+    cash_23 = cash_df.loc[cash_df["연도"] == 2023, "현금및현금성자산"].iloc[0]
+    cash_24 = cash_df.loc[cash_df["연도"] == 2024, "현금및현금성자산"].iloc[0]
+    cash_25 = cash_df.loc[cash_df["연도"] == 2025, "현금및현금성자산"].iloc[0]
 
     st.markdown(
         '<div class="analysis-box"><b>자동 해석</b><br>'
-        '경기복지재단은 극저신용대출과 같은 복지금융 사업을 수행하므로 대출금과 대손충당금 규모가 큽니다. '
-        '따라서 일반 기업의 유동성·자산규모 지표만으로 재무건전성을 단정하지 않고, 해당 자산이 어떤 공공사업에서 발생했는지 함께 봐야 합니다.'
+        f'현금및현금성자산은 2023년 {won_m(cash_23)}에서 2024년 {won_m(cash_24)}, '
+        f'2025년 {won_m(cash_25)}로 감소했습니다. 이는 재단이 즉시 활용할 수 있는 현금성 자산의 규모가 '
+        '줄어든 흐름을 보여줍니다. 다만 현금 감소만으로 유동성 악화를 단정하지 않고, 주요 복지사업의 '
+        '집행 및 자금 이동과 함께 검토할 필요가 있습니다.'
         '</div>', unsafe_allow_html=True
     )
 
-# -----------------------------
-# 탭 4: 복지성과
-# -----------------------------
-with tabs[3]:
-    st.subheader("주요 복지사업·정책 성과 추이")
+    st.divider()
+    st.subheader("② 극저신용대출 건전성 분석")
 
-    selected = st.multiselect(
-        "표시할 성과지표",
-        [
-            "사회복지종사자전문성지원",
-            "불법사금융피해지원예방률",
-            "누림통장운영성과",
-            "경기복지거버넌스정책반영",
-            "핵심공약연구정책화기여도",
-            "도정실현정책화소통확산",
-        ],
-        default=[
-            "사회복지종사자전문성지원",
-            "불법사금융피해지원예방률",
-            "경기복지거버넌스정책반영",
-            "핵심공약연구정책화기여도",
-        ]
+    credit_df = financial[["연도", "극저신용대출금", "대손충당금"]].copy()
+    credit_df["대손충당금설정률"] = (
+        credit_df["대손충당금"] / credit_df["극저신용대출금"] * 100
     )
 
-    if selected:
-        service = ceo_metrics[["연도"] + selected].melt(
-            id_vars="연도", var_name="성과지표", value_name="실적"
-        ).dropna()
-        fig = px.line(service, x="연도", y="실적", color="성과지표", markers=True)
-        st.plotly_chart(fig, use_container_width=True)
+    fig_credit = go.Figure()
+    fig_credit.add_trace(go.Bar(
+        x=credit_df["연도"],
+        y=credit_df["극저신용대출금"],
+        name="극저신용대출금"
+    ))
+    fig_credit.add_trace(go.Bar(
+        x=credit_df["연도"],
+        y=credit_df["대손충당금"],
+        name="대손충당금"
+    ))
+    fig_credit.add_trace(go.Scatter(
+        x=credit_df["연도"],
+        y=credit_df["대손충당금설정률"],
+        name="대손충당금 설정률",
+        mode="lines+markers+text",
+        text=[f"{v:.1f}%" for v in credit_df["대손충당금설정률"]],
+        textposition="top center",
+        yaxis="y2"
+    ))
+    fig_credit.update_layout(
+        title="극저신용대출금·대손충당금 및 설정률 추이",
+        barmode="group",
+        xaxis=dict(title="연도", dtick=1),
+        yaxis=dict(title="금액 (백만원)"),
+        yaxis2=dict(
+            title="대손충당금 설정률 (%)",
+            overlaying="y",
+            side="right",
+            rangemode="tozero"
+        ),
+        legend=dict(orientation="h")
+    )
+    st.plotly_chart(fig_credit, use_container_width=True)
+
+    latest_credit = credit_df.iloc[-1]
+    prev_credit = credit_df.iloc[-2]
+    rate_change = latest_credit["대손충당금설정률"] - prev_credit["대손충당금설정률"]
+    rate_direction = "상승" if rate_change > 0 else "하락" if rate_change < 0 else "변동 없음"
 
     st.markdown(
-        '<div class="analysis-box"><b>해석 원칙</b><br>'
-        '서로 단위와 산식이 다른 성과지표를 단순 합산해 하나의 점수로 만들지 않습니다. '
-        '대신 각 지표의 전년 대비 개선 여부를 재무성과와 나란히 제시해 공공가치 확대 여부를 검토합니다.'
+        '<div class="analysis-box"><b>자동 해석</b><br>'
+        f'2025년 극저신용대출금은 {won_m(latest_credit["극저신용대출금"])}이며, '
+        f'대손충당금은 {won_m(latest_credit["대손충당금"])}입니다. '
+        f'대손충당금 설정률은 약 {latest_credit["대손충당금설정률"]:.1f}%로 '
+        f'2024년 대비 {abs(rate_change):.2f}%p {rate_direction}했습니다. '
+        '대손충당금 설정률은 대출채권 중 회수위험을 회계적으로 어느 정도 반영하고 있는지를 보여주는 참고지표입니다. '
+        '다만 극저신용자를 대상으로 하는 정책금융의 특성상 설정률이 높다는 사실만으로 사업성과가 나쁘다고 판단하지 않습니다.'
         '</div>', unsafe_allow_html=True
     )
 
 # -----------------------------
-# 탭 5: 특수사업 손익분해
+# 탭 3: 복지성과
 # -----------------------------
-with tabs[4]:
-    st.subheader("통합 손익을 만든 원인 분해")
-    y = st.radio("연도 선택", [2024, 2025], horizontal=True)
+with tabs[2]:
+    st.subheader("주요 복지사업·정책 성과 추이")
 
-    data = special_2024 if y == 2024 else special_2025
+    st.write(
+        "성과지표마다 단위와 산식이 다르기 때문에 한 그래프에 겹쳐 비교하지 않고, "
+        "**각 사업·정책의 연도별 흐름을 별도 그래프로 확인**합니다."
+    )
+
+    performance_items = [
+        ("사회복지종사자전문성지원", "사회복지종사자 전문성 지원 성과"),
+        ("불법사금융피해지원예방률", "불법사금융 피해지원 예방률"),
+        ("누림통장운영성과", "누림통장 운영 성과"),
+        ("경기복지거버넌스정책반영", "경기복지거버넌스 정책반영 성과"),
+        ("핵심공약연구정책화기여도", "핵심·공약 관련 연구 정책화 기여도"),
+        ("도정실현정책화소통확산", "도정 실현 정책화·소통 확산"),
+    ]
+
+    for idx, (key, label_name) in enumerate(performance_items):
+        st.markdown(f"### {label_name}")
+        temp = ceo_metrics[["연도", key]].dropna().rename(columns={key: "실적"})
+
+        fig = px.line(
+            temp,
+            x="연도",
+            y="실적",
+            markers=True,
+            text="실적",
+            title=label_name
+        )
+        fig.update_traces(texttemplate="%{text:,.2f}", textposition="top center")
+        fig.update_xaxes(dtick=1)
+        st.plotly_chart(fig, use_container_width=True)
+
+        if len(temp) >= 2:
+            first = temp.iloc[0]
+            last = temp.iloc[-1]
+            direction = (
+                "상승" if last["실적"] > first["실적"]
+                else "하락" if last["실적"] < first["실적"]
+                else "동일한 수준을 유지"
+            )
+            st.markdown(
+                '<div class="analysis-box"><b>자동 해석</b><br>'
+                f'{int(first["연도"])}년 {first["실적"]:,.2f}에서 '
+                f'{int(last["연도"])}년 {last["실적"]:,.2f}로 {direction}했습니다. '
+                '다른 성과지표와 단순 합산하지 않고 해당 사업 자체의 연도별 추이를 중심으로 해석합니다.'
+                '</div>', unsafe_allow_html=True
+            )
+        else:
+            only = temp.iloc[0]
+            st.markdown(
+                '<div class="analysis-box"><b>자동 해석</b><br>'
+                f'{int(only["연도"])}년 실적은 {only["실적"]:,.2f}입니다. '
+                '현재 공개된 비교연도 자료가 충분하지 않아 전년 대비 추세는 판단하지 않습니다.'
+                '</div>', unsafe_allow_html=True
+            )
+
+        if idx < len(performance_items) - 1:
+            st.divider()
+
+# -----------------------------
+# 탭 4: 특수사업 손익분해
+# -----------------------------
+with tabs[3]:
+    st.subheader("통합 손익을 만든 원인 분해")
+    y = st.radio("연도 선택", [2025, 2024], horizontal=True)
+
+    data = special_2025 if y == 2025 else special_2024
     chart_df = pd.DataFrame({
         "구분": ["일반사업 손익", "극저신용·재도전론 등 손익", "통합 당기운영손익"],
         "금액": [data["일반사업손익"], data["극저신용등손익"], data["통합손익"]]
